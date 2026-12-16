@@ -1,7 +1,7 @@
 // Settings for the Recipe Box link helper on Cloudflare.
 // Cloudflare reads this file when the helper is connected to this GitHub repository,
 // and installs helper/worker.js whenever it changes on the main branch.
-// Setup steps: helper/README.md
+// Setup steps: helper/README.md (connected to Cloudflare builds)
 {
   // Must match the helper's name in Cloudflare exactly.
   "name": "recpie-helper",
