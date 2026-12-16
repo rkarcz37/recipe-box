@@ -70,6 +70,10 @@ a{color:var(--acc)}
     <div class="row" id="listTools"><button class="btn ghost small" id="bExport">Copy all as text</button>
       <button class="btn ghost small" id="bBackup">Save backup file</button></div>
     <div class="panel" style="margin-top:18px"><strong>Restore from a backup</strong><p class="meta" style="margin:4px 0 8px">Moving to a new phone? Pick your backup file here.</p><label class="btn ghost small" style="margin:0;text-transform:none;letter-spacing:0;color:var(--ink);font-size:14px">Choose backup file<input type="file" id="bRestore" accept=".json,application/json" class="hide"></label><div class="status" id="restoreStatus"></div></div>
+    <div class="panel"><strong>Link helper</strong><p class="meta" style="margin:4px 0 8px">The web address of your own recipe helper, so “Get recipe from link” works. Set it up once using the steps in <em>helper/README.md</em>.</p>
+      <input type="url" id="helperUrl" placeholder="https://recipe-helper.yourname.workers.dev" aria-label="Link helper address">
+      <div class="row"><button class="btn ghost small" id="bHelperSave">Save &amp; test</button></div>
+      <div class="status" id="helperStatus" role="status"></div></div>
   </section>
 
   <!-- FORM VIEW -->
@@ -80,6 +84,15 @@ a{color:var(--acc)}
     <input type="text" id="fName" placeholder="e.g. Grandma's Banana Bread">
     <label for="fSrc">Where you found it (link)</label>
     <input type="url" id="fSrc" placeholder="https://facebook.com/…">
+    <div class="row" style="margin-top:8px"><button class="btn small" id="bFetch">Get recipe from link</button>
+      <button class="btn ghost small" id="bPasteOpen">Fill from pasted text</button></div>
+    <div class="status" id="fetchStatus" role="status"></div>
+    <div class="panel hide" id="pasteBox">
+      <strong>Paste the recipe</strong>
+      <p class="meta" style="margin:4px 0 8px">Copy the whole post or page text (Facebook, a message, anywhere) and paste it here. The app sorts it into ingredients and steps for you to check.</p>
+      <textarea id="pasteTxt" rows="6" aria-label="Pasted recipe text"></textarea>
+      <div class="row"><button class="btn small" id="bPasteFill">Fill the form</button><button class="btn ghost small" id="bPasteClose">Close</button></div>
+    </div>
     <label for="fIng">Ingredients (one per line)</label>
     <textarea id="fIng" rows="6"></textarea>
     <label for="fSteps">Steps (one per line)</label>
@@ -202,7 +215,8 @@ a{color:var(--acc)}
     $('fName').value=r?r.title:'';$('fSrc').value=r?(r.source||''):'';
     $('fIng').value=r?(r.ingredients||[]).join('\n'):'';$('fSteps').value=r?(r.steps||[]).join('\n'):'';
     $('fTags').value=r?(r.tags||[]).join(', '):'';$('fNotes').value=r?(r.notes||''):'';
-    $('saveStatus').textContent='';
+    $('saveStatus').textContent='';$('fetchStatus').textContent='';
+    $('pasteBox').classList.add('hide');$('pasteTxt').value='';
     show('vForm');
   }
   function save(){
@@ -216,6 +230,103 @@ a{color:var(--acc)}
     });
     try{persist(r);render();toast('Saved');openDetail(r.id)}
     catch(e){st.className='status err';st.textContent='Couldn’t save. Your phone’s storage may be full.'}
+  }
+
+  /* ---------- link import ---------- */
+  var HELPER='recipebox.helper';
+  function helperAddr(){return (localStorage.getItem(HELPER)||'').trim()}
+  function fstatus(msg,err){var s=$('fetchStatus');s.className='status'+(err?' err':'');s.textContent=msg}
+  function cleanList(a){return (Array.isArray(a)?a:[]).map(function(x){return String(x==null?'':x).trim()}).filter(Boolean)}
+
+  // Put imported info into the form. Empty boxes are filled; boxes you already
+  // typed in are only replaced if you say OK.
+  function fillForm(d){
+    var title=String(d.title||'').trim(), ing=cleanList(d.ingredients), steps=cleanList(d.steps), tags=cleanList(d.tags);
+    var typed=lines($('fIng').value).length||lines($('fSteps').value).length;
+    if(typed&&(ing.length||steps.length)&&!confirm('Replace the ingredients and steps you already typed?'))return false;
+    if(title&&!$('fName').value.trim())$('fName').value=title;
+    if(ing.length)$('fIng').value=ing.join('\n');
+    if(steps.length)$('fSteps').value=steps.join('\n');
+    if(tags.length){
+      var have=$('fTags').value.split(',').map(function(s){return s.trim().toLowerCase()}).filter(Boolean);
+      tags.forEach(function(t){t=t.toLowerCase();if(have.indexOf(t)<0)have.push(t)});
+      $('fTags').value=have.join(', ');
+    }
+    return true;
+  }
+
+  async function fetchRecipe(){
+    var link=$('fSrc').value.trim();
+    if(!/^https?:\/\/\S+$/i.test(link)){fstatus('Paste the recipe’s link (starting with https://) in the box above first.',true);return}
+    var h=helperAddr();
+    if(!h){fstatus('Set up your link helper first: go back to the main screen and scroll to “Link helper”.',true);return}
+    var b=$('bFetch');b.disabled=true;fstatus('Getting the recipe…');
+    try{
+      var url=new URL(h);url.searchParams.set('url',link);
+      var ctl=new AbortController(),tm=setTimeout(function(){ctl.abort()},25000);
+      var res=await fetch(url.href,{signal:ctl.signal});clearTimeout(tm);
+      var d=await res.json().catch(function(){return {}});
+      if(!res.ok||d.error){
+        if(d.title&&!$('fName').value.trim())$('fName').value=d.title;
+        fstatus(d.error||'The helper had a problem ('+res.status+').',true);return;
+      }
+      if(fillForm(d))fstatus('Got it! Check everything below, then tap “Save recipe”.');
+    }catch(e){
+      fstatus(navigator.onLine===false?'You’re offline. Try again when you have internet.':'Couldn’t reach your link helper. Check its address under “Link helper”.',true);
+    }finally{b.disabled=false}
+  }
+
+  // Sort pasted text into a recipe. Looks for "Ingredients" and
+  // "Directions/Instructions/Method/Steps" headings; if there are none,
+  // lines that start with an amount count as ingredients.
+  function parsePasted(txt){
+    var raw=String(txt||'').replace(/\r/g,'').split('\n').map(function(s){return s.trim()});
+    var bullet=/^([•●◦▪▫■□▢☐✓✔\-*–—·]|\d+[.)]|step\s*\d+[:.)]?)\s*/i;
+    var ingHead=/^(ingredients?|what you('|’)?ll need|you('|’)?ll need|you will need)\b\s*:?\s*$/i;
+    var stepHead=/^(directions?|instructions?|method|steps|preparation|how to make( it)?|to make)\b\s*:?\s*$/i;
+    var otherHead=/^(notes?|tips?|nutrition|serves|servings|yield)\b/i;
+    var amount=/^([\d½¼¾⅓⅔⅛]|a (pinch|dash|handful|cup|can|few)|one |two |three |half )/i;
+    var title='',ing=[],steps=[],mode='',notes=[];
+    var hasHead=raw.some(function(l){return ingHead.test(l)||stepHead.test(l)});
+    raw.forEach(function(l){
+      if(!l)return;
+      var plain=l.replace(/[:.!]+$/,'').replace(/^[^\w½¼¾]+/,'');
+      if(ingHead.test(plain)){mode='ing';return}
+      if(stepHead.test(plain)){mode='steps';return}
+      if(hasHead&&mode&&otherHead.test(plain)&&plain.length<25){mode='notes';return}
+      var item=l.replace(bullet,'').trim();if(!item)return;
+      if(hasHead){
+        if(mode==='ing')ing.push(item);
+        else if(mode==='steps')steps.push(item);
+        else if(mode==='notes')notes.push(l);
+        else if(!title&&l.length<=80)title=l;
+      }else{
+        if(!title&&l.length<=80&&!amount.test(l)&&!bullet.test(l))title=l;
+        else if(amount.test(item)&&item.length<=90||/^[•●◦▪\-*▢☐]/.test(l)&&item.length<=90)ing.push(item);
+        else steps.push(item);
+      }
+    });
+    return {title:title.replace(/^[^\w'"]+|[^\w)'"!]+$/g,''),ingredients:ing,steps:steps,notes:notes};
+  }
+  function fillFromPaste(){
+    var p=parsePasted($('pasteTxt').value);
+    if(!p.ingredients.length&&!p.steps.length){fstatus('Couldn’t find a recipe in that text. Try pasting more of it.',true);return}
+    if(!fillForm(p))return;
+    if(p.notes.length&&!$('fNotes').value.trim())$('fNotes').value=p.notes.join('\n');
+    $('pasteBox').classList.add('hide');$('pasteTxt').value='';
+    fstatus('Filled in '+p.ingredients.length+' ingredients and '+p.steps.length+' steps. Please check them, then tap “Save recipe”.');
+  }
+
+  async function saveHelper(){
+    var v=$('helperUrl').value.trim().replace(/\/+$/,''),s=$('helperStatus');s.className='status';
+    if(!v){localStorage.removeItem(HELPER);s.textContent='Link helper removed.';return}
+    if(!/^https:\/\/[^\s/]+/i.test(v)){s.className='status err';s.textContent='The address should start with https://';return}
+    localStorage.setItem(HELPER,v);s.textContent='Saved. Testing…';
+    try{
+      var res=await fetch(v);var d=await res.json().catch(function(){return {}});
+      if(res.ok&&d.ok){s.textContent='✓ Your link helper is working.'}
+      else{s.className='status err';s.textContent=d.error||'Saved, but the helper didn’t answer as expected ('+res.status+').'}
+    }catch(e){s.className='status err';s.textContent='Saved, but couldn’t reach it yet. Check the address.'}
   }
 
   /* ---------- backup ---------- */
@@ -267,6 +378,12 @@ a{color:var(--acc)}
     copyText(txt,'All recipes copied');
   };
   $('bBackup').onclick=backup;
+  $('bFetch').onclick=fetchRecipe;
+  $('bPasteOpen').onclick=function(){$('pasteBox').classList.remove('hide');$('pasteTxt').focus()};
+  $('bPasteClose').onclick=function(){$('pasteBox').classList.add('hide')};
+  $('bPasteFill').onclick=fillFromPaste;
+  $('bHelperSave').onclick=saveHelper;
+  $('helperUrl').value=helperAddr();
   $('bRestore').onchange=function(e){var f=e.target.files&&e.target.files[0];if(f)restore(f);e.target.value=''};
 
   loadLocal();render();
