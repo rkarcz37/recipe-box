@@ -1,0 +1,15 @@
+// Settings for the Recipe Box link helper on Cloudflare.
+// Cloudflare reads this file when the helper is connected to this GitHub repository,
+// and installs helper/worker.js whenever it changes on the main branch.
+// Setup steps: helper/README.md
+{
+  // Must match the helper's name in Cloudflare exactly.
+  "name": "recpie-helper",
+  "main": "helper/worker.js",
+  "compatibility_date": "2025-06-01",
+  "workers_dev": true,
+  "vars": {
+    // Only the Recipe Box app at this address can use the helper from a web page.
+    "ALLOWED_ORIGIN": "https://rkarcz37.github.io"
+  }
+}
