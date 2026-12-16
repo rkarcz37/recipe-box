@@ -22,7 +22,9 @@ export default {
     const origin = request.headers.get('Origin') || '';
     const allowed = String((env && env.ALLOWED_ORIGIN) || '')
       .split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
-    const originOk = !allowed.length || allowed.includes(origin);
+    // No Origin = opened directly (e.g. typing the address to test it). Only other
+    // web pages send an Origin, and those are what the lock is meant to stop.
+    const originOk = !allowed.length || !origin || allowed.includes(origin);
     const cors = {
       'Access-Control-Allow-Origin': allowed.length ? (originOk ? origin : allowed[0]) : '*',
       'Access-Control-Allow-Methods': 'GET, OPTIONS',
